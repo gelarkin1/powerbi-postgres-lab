@@ -296,22 +296,128 @@ Since the PostgreSQL database is on your local machine, you need an **on-premise
 
 ---
 
-## Pointing at a Real Database
+## Connecting to Your Own PostgreSQL Database
 
-To switch from the lab to a production PostgreSQL server, you only need to change **one line** in the Power Query:
+> **If you already have a PostgreSQL server with your own data, skip Steps 1–4 entirely and start here.** You do not need to install PostgreSQL locally or load sample data.
+
+### What Your Database Needs
+
+The Power Query transformation expects a table with these characteristics:
+
+| Requirement | Details |
+|-------------|---------|
+| **Table** | `public.alert_log` (schema `public`, table name `alert_log`) |
+| **Columns** | `id` (integer), `device_id` (integer), `alert_id` (integer), `stimestamp` (bigint — Unix epoch in **seconds**), `alert_message` (text) |
+| **Alert message format** | Down alerts must contain `" is down"` and up alerts must contain `" is up"` (case-insensitive) |
+| **Network access** | Power BI Desktop must be able to reach the PostgreSQL server on its configured port (default 5432) |
+
+> **Different table name or schema?** You can change line 3 of the M script:
+> ```m
+> // Default:
+> public_alert_log = Source{[Schema="public",Item="alert_log"]}[Data],
+>
+> // Your schema/table:
+> public_alert_log = Source{[Schema="myschema",Item="my_alerts"]}[Data],
+> ```
+
+> **Different column names?** You'll need to update the column references throughout the M script. The key columns referenced are: `stimestamp`, `device_id`, `id`, `alert_id`, and `alert_message`.
+
+### Step A: Get Your Connection Details
+
+You'll need these from your database administrator:
+
+| Detail | Example | Where It Goes |
+|--------|---------|---------------|
+| **Server hostname** | `vhodcnecd01.shaleinland.net` | Line 2 of the M script |
+| **Database name** | `vconsole` | Line 2 of the M script |
+| **Port** | `5432` (default) | Power BI connection dialog |
+| **Username** | `readonly_user` | Power BI credential prompt |
+| **Password** | *(your password)* | Power BI credential prompt |
+| **SSL required?** | Yes/No | Power BI encryption setting |
+
+### Step B: Open Power BI Desktop and Create the Query
+
+1. Open **Power BI Desktop**
+2. Click **Home → Get Data → Blank Query**
+3. In the Query Editor, click **View → Advanced Editor**
+4. **Delete** everything in the editor
+5. Paste the contents of [`powerquery/alert_incidents.pq`](powerquery/alert_incidents.pq)
+6. **Change line 2** to point to your server:
 
 ```m
-// Lab (line 2):
+// Change this line:
 Source = PostgreSQL.Database("localhost", "vconsole"),
 
-// Production — change to your real server:
-Source = PostgreSQL.Database("your-server.example.com", "vconsole"),
+// To your server and database:
+Source = PostgreSQL.Database("your-server.example.com", "your_database"),
 ```
 
-Everything else in the transformation stays the same, as long as the target database has:
-- A table called `public.alert_log`
-- Columns: `id`, `device_id`, `alert_id`, `stimestamp` (Unix epoch seconds), `alert_message`
-- Alert messages containing `" is down"` and `" is up"` text patterns
+7. Click **Done**
+
+### Step C: Enter Your Database Credentials
+
+When prompted:
+
+1. Select the **Database** tab (not Windows)
+2. Enter the **username** and **password** provided by your DBA
+3. Click **Connect**
+
+**If your server requires SSL:**
+- Power BI's PostgreSQL connector uses SSL by default
+- If you get an encryption error, your server may not have SSL configured — uncheck "Encrypt connection" if allowed by your security policy
+
+**If your server is behind a firewall / VPN:**
+- Make sure you're connected to the appropriate network (VPN, corporate network, etc.) before connecting
+- Power BI Desktop connects directly from your machine — the server must be reachable from your workstation
+
+### Step D: Adjust the Date Filter (If Needed)
+
+Line 8 of the M script filters to alerts after a specific date:
+
+```m
+#"Filtered Rows" = Table.SelectRows(#"Inserted Time", each [Date] > #date(2026, 5, 1)),
+```
+
+Change `#date(2026, 5, 1)` to match your desired cutoff date:
+
+```m
+// Example: only alerts after January 1, 2025
+#"Filtered Rows" = Table.SelectRows(#"Inserted Time", each [Date] > #date(2025, 1, 1)),
+
+// Example: remove the filter entirely (all historical data)
+// Simply rename the previous step's variable to skip this step:
+#"Filtered Rows" = #"Inserted Time",
+```
+
+> ⚠️ **Performance note:** Removing or widening the date filter may pull significantly more data. If your `alert_log` table has millions of rows, keep a reasonable date filter or consider adding a SQL query with a WHERE clause instead of pulling the full table.
+
+### Step E: Verify and Continue
+
+1. Check that the preview shows your data with paired incidents
+2. Click **Close & Apply**
+3. Continue from **Step 8** (Create DAX Measures) in the main guide above
+
+### Connection Scenarios
+
+| Scenario | What to Change |
+|----------|---------------|
+| **Same table, different server** | Change line 2 only (server hostname + database name) |
+| **Different table name** | Change line 3 (`Item="your_table"`) |
+| **Different schema** | Change line 3 (`Schema="your_schema"`) |
+| **Different column names** | Update column references throughout the M script |
+| **Different alert message format** | Update the `Classified` step (lines 14–19) with your text patterns |
+| **No Unix epoch timestamps** | Replace the `#"Added Custom"` step (lines 4–5) with your timestamp conversion logic, or remove it if your column is already a datetime |
+
+### Gateway Setup for Refresh
+
+When you publish to Fabric / Power BI Service, the Service needs a path back to your PostgreSQL server:
+
+| Server Location | Gateway Type | Notes |
+|-----------------|-------------|-------|
+| **On-premises / private network** | On-premises data gateway (standard) | Install on a machine that can reach the PostgreSQL server. See Step 12 above. |
+| **Your laptop (lab/demo)** | On-premises data gateway (personal mode) | Single-user, simpler setup |
+| **Azure Database for PostgreSQL** | No gateway needed | Power BI Service connects directly via cloud connection |
+| **Other cloud-hosted PostgreSQL** (AWS RDS, GCP Cloud SQL, etc.) | No gateway needed if publicly accessible | Use a cloud connection in Power BI Service; ensure firewall allows Azure IP ranges |
 
 ---
 
